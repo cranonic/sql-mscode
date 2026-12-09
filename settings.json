@@ -1,0 +1,97 @@
+{
+  "lsp.sql.enabled": {
+    "title": "Enable SQL Language Features",
+    "type": "boolean",
+    "default": true,
+    "description": "Enable the SQL Language Server for completions, validation, hover, navigation, and formatting.",
+    "subCategory": "SQL",
+    "order": 1
+  },
+  "sql.dialect": {
+    "title": "SQL Dialect",
+    "type": "select",
+    "default": "postgresql",
+    "enum": ["postgresql", "mysql", "sqlite", "ansi"],
+    "enumDescriptions": [
+      "PostgreSQL (SERIAL, JSONB, RETURNING, ILIKE)",
+      "MySQL / MariaDB (AUTO_INCREMENT, IFNULL, ENGINE)",
+      "SQLite (AUTOINCREMENT, PRAGMA, WITHOUT ROWID)",
+      "Standard ANSI SQL"
+    ],
+    "description": "Target SQL dialect used for completions, functions, types, and diagnostics.",
+    "subCategory": "SQL > Dialect",
+    "order": 2
+  },
+  "sql.server.mode": {
+    "title": "SQL Language Server Mode",
+    "type": "select",
+    "default": "web-worker",
+    "enum": ["web-worker", "terminal"],
+    "enumDescriptions": [
+      "Built-in SQL Web Worker LSP (schema-aware offline analyzer)",
+      "External sql-language-server via Alpine/native terminal"
+    ],
+    "description": "Choose between the bundled SQL Web Worker engine or an external terminal SQL server.",
+    "subCategory": "SQL > Server",
+    "order": 3
+  },
+  "sql.statusBar.enabled": {
+    "title": "Show LSP Status Bar Item",
+    "type": "boolean",
+    "default": true,
+    "description": "Display the {SQL} language server indicator and Quick Pick controls in the status bar.",
+    "subCategory": "SQL > Status Bar",
+    "order": 4
+  },
+  "sql.lint.requireWhereOnWrite": {
+    "title": "Require WHERE on UPDATE / DELETE",
+    "type": "boolean",
+    "default": true,
+    "description": "Warn when UPDATE or DELETE statements lack a WHERE clause.",
+    "subCategory": "SQL > Diagnostics",
+    "order": 10
+  },
+  "sql.lint.warnSelectStar": {
+    "title": "Warn on SELECT *",
+    "type": "boolean",
+    "default": true,
+    "description": "Suggest explicit column lists instead of SELECT *.",
+    "subCategory": "SQL > Diagnostics",
+    "order": 11
+  },
+  "sql.lint.checkSchema": {
+    "title": "Validate Against DDL Schema",
+    "type": "boolean",
+    "default": true,
+    "description": "Check qualified alias.column references against parsed CREATE TABLE, VIEW, and CTE definitions.",
+    "subCategory": "SQL > Diagnostics",
+    "order": 12
+  },
+  "sql.format.keywordCase": {
+    "title": "Keyword Casing",
+    "type": "select",
+    "default": "upper",
+    "enum": ["upper", "lower", "preserve"],
+    "description": "Casing applied to SQL keywords when formatting.",
+    "subCategory": "SQL > Format",
+    "order": 20
+  },
+  "sql.format.indentSize": {
+    "title": "Indent Size",
+    "type": "number",
+    "default": 2,
+    "minimum": 2,
+    "maximum": 8,
+    "description": "Spaces per indentation level for formatted SQL queries and DDL blocks.",
+    "subCategory": "SQL > Format",
+    "order": 21
+  },
+  "sql.inlayHints.columnTypes": {
+    "title": "Column Type Inlay Hints",
+    "type": "boolean",
+    "default": true,
+    "description": "Display inferred schema column types inline in SELECT queries.",
+    "subCategory": "SQL > Inlay Hints",
+    "order": 30
+  }
+}

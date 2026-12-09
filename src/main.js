@@ -1,0 +1,203 @@
+import { window, lsp, commands, workspace } from '@mscode/api';
+import { SQL_WORKER_CODE } from './workerEntry.js';
+
+const SQL_LANGS = ['sql'];
+
+export function buildServerConfig() {
+  return {
+    packages: ['nodejs', 'npm'],
+    prootPackages: ['nodejs', 'npm'],
+    postInstall: ['npm install -g sql-language-server'],
+    checkCmd: 'command -v sql-language-server >/dev/null 2>&1',
+    serverCmd: 'sql-language-server up --method stdio',
+    workerCode: SQL_WORKER_CODE,
+    serverModeSetting: 'sql.server.mode',
+    defaultMode: 'web-worker',
+    resolveOptions: (settings) => {
+      const s = settings || {};
+      return {
+        hover: s['lsp.sql.enabled'] !== false,
+        completion: s['lsp.sql.enabled'] !== false,
+        linting: s['lsp.sql.enabled'] !== false,
+        inlayHints: s['sql.inlayHints.columnTypes'] !== false,
+        dialect: s['sql.dialect'] || 'postgresql',
+        tabSize: s['sql.format.indentSize'] ?? 2,
+      };
+    },
+  };
+}
+
+export function activate(context) {
+  const reg = lsp.registerServer(SQL_LANGS, buildServerConfig());
+  if (reg && typeof reg.dispose === 'function') context.subscriptions.push(reg);
+  else context.subscriptions.push({ dispose: () => lsp.unregisterServer(SQL_LANGS) });
+
+  const getStatusCfg = () => {
+    const cfg = workspace.getConfiguration?.('sql');
+    return {
+      enabled: cfg?.get?.('statusBar.enabled', true) !== false,
+      dialect: cfg?.get?.('dialect', 'postgresql') || 'postgresql',
+      mode: cfg?.get?.('server.mode', 'web-worker') || 'web-worker',
+    };
+  };
+
+  let lastState = { languageId: 'sql', state: 'ready', detail: '' };
+  const initialCfg = getStatusCfg();
+
+  const statusBar = window.statusBar?.registerItem?.({
+    id: 'sql-lsp-status',
+    alignment: 'right',
+    priority: 87,
+    icon: 'database',
+    label: `{SQL:${initialCfg.dialect}}`,
+    when: "activeTabType == 'code' && editorLangId == 'sql'",
+    hidden: !initialCfg.enabled,
+    tooltip: 'SQL Language Server (Click for controls)',
+    command: 'sql.lspActions',
+  });
+  if (statusBar) context.subscriptions.push(statusBar);
+
+  const renderStatus = (detail) => {
+    if (!statusBar?.update) return;
+    const cfg = getStatusCfg();
+    if (!cfg.enabled) {
+      statusBar.update({ hidden: true });
+      return;
+    }
+    const state = detail?.state || 'ready';
+    if (state === 'starting') {
+      statusBar.update({ hidden: false, label: '{SQL} Starting…', icon: 'sync', spin: true, color: undefined });
+    } else if (state === 'stopped') {
+      statusBar.update({ hidden: false, label: '{SQL} Off', icon: 'debug-stop', spin: false, color: undefined });
+    } else if (state === 'error') {
+      statusBar.update({ hidden: false, label: '{SQL} Error', icon: 'error', spin: false, color: 'var(--ms-error, #f14c4c)', tooltip: detail?.detail || 'SQL Language Server Error' });
+    } else {
+      statusBar.update({
+        hidden: false,
+        label: `{SQL:${cfg.dialect}}`,
+        icon: 'database',
+        spin: false,
+        color: undefined,
+        tooltip: detail?.detail || `SQL Language Server (${cfg.dialect}, ${cfg.mode})`,
+      });
+    }
+  };
+
+  const onLspStatus = (ev) => {
+    const detail = ev?.detail;
+    if (!detail || detail.languageId !== 'sql') return;
+    lastState = detail;
+    renderStatus(detail);
+  };
+
+  if (typeof globalThis.window !== 'undefined' && typeof globalThis.window.addEventListener === 'function') {
+    globalThis.window.addEventListener('ms-lsp-status-changed', onLspStatus);
+    context.subscriptions.push({
+      dispose: () => globalThis.window.removeEventListener('ms-lsp-status-changed', onLspStatus),
+    });
+  }
+
+  const cfgSub = workspace.onDidChangeConfiguration?.(() => renderStatus(lastState));
+  if (cfgSub && typeof cfgSub.dispose === 'function') context.subscriptions.push(cfgSub);
+
+  const startCmd = commands.registerCommand('sql.startServer', async () => {
+    renderStatus({ languageId: 'sql', state: 'starting' });
+    const r = lsp.registerServer(SQL_LANGS, buildServerConfig());
+    if (r?.dispose) context.subscriptions.push(r);
+    try { await lsp.startServer?.('sql'); } catch (_) {}
+    try { globalThis.window?.dispatchEvent?.(new CustomEvent('ms-lsp-start', { detail: { langs: SQL_LANGS } })); } catch (_) {}
+    window.showInformationMessage('SQL language server starting…');
+  });
+
+  const stopCmd = commands.registerCommand('sql.stopServer', () => {
+    try {
+      lsp.stopServer?.('sql');
+      globalThis.window?.dispatchEvent?.(new CustomEvent('ms-lsp-stop', { detail: { langs: SQL_LANGS } }));
+    } catch (_) {}
+    renderStatus({ languageId: 'sql', state: 'stopped' });
+    window.showInformationMessage('SQL language server stopped.');
+  });
+
+  const restartCmd = commands.registerCommand('sql.restartServer', () => {
+    renderStatus({ languageId: 'sql', state: 'starting' });
+    try {
+      lsp.stopServer?.('sql');
+      lsp.unregisterServer?.(SQL_LANGS);
+    } catch (_) {}
+    const r = lsp.registerServer(SQL_LANGS, buildServerConfig());
+    if (r?.dispose) context.subscriptions.push(r);
+    try { globalThis.window?.dispatchEvent?.(new CustomEvent('ms-lsp-restart', { detail: { langs: SQL_LANGS } })); } catch (_) {}
+    window.showInformationMessage('SQL language server restarting…');
+  });
+
+  const modeCmd = commands.registerCommand('sql.selectServerMode', () => {
+    const cfg = workspace.getConfiguration?.('sql');
+    const cur = cfg?.get?.('server.mode', 'web-worker') || 'web-worker';
+    const next = cur === 'terminal' ? 'web-worker' : 'terminal';
+    cfg?.update?.('server.mode', next);
+    try { globalThis.window?.dispatchEvent?.(new CustomEvent('ms-lsp-restart', { detail: { langs: SQL_LANGS, mode: next } })); } catch (_) {}
+    window.showInformationMessage(`SQL LSP mode switched to ${next}.`);
+  });
+
+  const dialectCmd = commands.registerCommand('sql.selectDialect', async () => {
+    const picked = await window.showQuickPick?.(
+      [
+        { id: 'postgresql', label: 'PostgreSQL', description: 'SERIAL, JSONB, RETURNING, DATE_TRUNC' },
+        { id: 'mysql', label: 'MySQL / MariaDB', description: 'AUTO_INCREMENT, IFNULL, ENGINE' },
+        { id: 'sqlite', label: 'SQLite', description: 'AUTOINCREMENT, PRAGMA' },
+        { id: 'ansi', label: 'ANSI SQL', description: 'Standard portable SQL' },
+      ],
+      { placeHolder: 'Select Active SQL Dialect' },
+    );
+    if (!picked) return;
+    workspace.getConfiguration?.('sql')?.update?.('dialect', picked.id);
+    renderStatus(lastState);
+    window.showInformationMessage(`SQL dialect set to ${picked.label}.`);
+  });
+
+  const formatCmd = commands.registerCommand('sql.formatDocument', () => {
+    const editor = window.activeTextEditor;
+    if (!editor?.document) return window.showErrorMessage('No active SQL file.');
+    const text = editor.document.getText();
+    const lines = text.split('\n');
+    const formatted = text
+      .replace(/\b(select|from|where|inner join|left join|right join|join|group by|having|order by|limit|offset|insert into|values|update|set|delete from|create table|with)\b/gi, (m) => `\n${m.toUpperCase()}`)
+      .replace(/^\n+/, '')
+      .trim() + '\n';
+    editor.edit((eb) => {
+      eb.replace(1, 1, lines.length, lines[lines.length - 1].length + 1, formatted);
+    });
+    window.showInformationMessage('SQL document formatted.');
+  });
+
+  const actionsCmd = commands.registerCommand('sql.lspActions', async () => {
+    const cfg = getStatusCfg();
+    const picked = await window.showQuickPick?.(
+      [
+        { id: 'restart', label: 'Restart SQL Server', leftIcon: 'refresh', description: `Mode: ${cfg.mode}` },
+        { id: 'start', label: 'Start SQL Server', leftIcon: 'play', description: 'Start or resume SQL LSP' },
+        { id: 'stop', label: 'Stop SQL Server', leftIcon: 'debug-stop', description: 'Stop active SQL LSP' },
+        { id: 'dialect', label: 'Select SQL Dialect', leftIcon: 'database', description: `Current: ${cfg.dialect}` },
+        { id: 'mode', label: 'Switch Server Mode', leftIcon: 'arrow-swap', description: cfg.mode === 'terminal' ? 'Switch to Web Worker' : 'Switch to Terminal' },
+        { id: 'format', label: 'Format Document', leftIcon: 'symbol-keyword', description: 'Format active SQL query' },
+      ],
+      { placeHolder: 'SQL Language Server' },
+    );
+    if (!picked) return;
+    const map = {
+      restart: 'sql.restartServer',
+      start: 'sql.startServer',
+      stop: 'sql.stopServer',
+      dialect: 'sql.selectDialect',
+      mode: 'sql.selectServerMode',
+      format: 'sql.formatDocument',
+    };
+    if (map[picked.id]) void commands.executeCommand(map[picked.id]);
+  });
+
+  context.subscriptions.push(startCmd, stopCmd, restartCmd, modeCmd, dialectCmd, formatCmd, actionsCmd);
+}
+
+export function deactivate() {
+  try { lsp.unregisterServer(SQL_LANGS); } catch (_) {}
+}

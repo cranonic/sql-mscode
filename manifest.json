@@ -1,0 +1,42 @@
+{
+  "id": "language-support.sql",
+  "name": "SQL",
+  "publisher": "Dev. Sourav Chand",
+  "description": "Full-featured SQL Language Server (PostgreSQL, MySQL, SQLite, ANSI) — schema-aware table & column completions, safety & syntax diagnostics, hover docs, signature help, CTE/table definition navigation, quick fixes, formatting, inlay hints, and status bar controls.",
+  "version": "1.0.0",
+  "category": "Language Support",
+  "tags": ["sql", "postgresql", "mysql", "sqlite", "database", "lsp", "formatting", "diagnostics"],
+  "activates": ["sql"],
+  "icon": "image/icon.png",
+  "iconColor": "#E38C00",
+  "iconLetter": "SQ",
+  "main": "dist/main.js",
+  "source": "src/main.js",
+  "readme": "README.md",
+  "license": "LICENSE.txt",
+  "contributes": {
+    "languages": [
+      {
+        "id": "sql",
+        "extensions": [".sql", ".ddl", ".dml"],
+        "aliases": ["SQL", "sql"]
+      }
+    ],
+    "snippets": [
+      {
+        "language": "sql",
+        "path": "./snippets/sql.json"
+      }
+    ],
+    "commands": [
+      { "id": "sql.lspActions", "title": "SQL: Language Server Controls", "icon": "code" },
+      { "id": "sql.startServer", "title": "SQL: Start Language Server", "icon": "play" },
+      { "id": "sql.stopServer", "title": "SQL: Stop Language Server", "icon": "debug-stop" },
+      { "id": "sql.restartServer", "title": "SQL: Restart Language Server", "icon": "refresh" },
+      { "id": "sql.selectServerMode", "title": "SQL: Switch Server Mode (Web Worker / Terminal)", "icon": "settings" },
+      { "id": "sql.selectDialect", "title": "SQL: Select Dialect", "icon": "database" },
+      { "id": "sql.formatDocument", "title": "SQL: Format Document", "icon": "symbol-keyword" }
+    ],
+    "configuration": "settings.json"
+  }
+}

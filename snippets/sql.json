@@ -1,0 +1,54 @@
+{
+  "SELECT Query": {
+    "prefix": "sel",
+    "body": [
+      "SELECT ${1:id, name}",
+      "FROM ${2:table_name}",
+      "WHERE ${3:condition}",
+      "ORDER BY ${4:id} ASC",
+      "LIMIT ${5:50};"
+    ],
+    "description": "Standard SELECT query with WHERE, ORDER BY, and LIMIT"
+  },
+  "CREATE TABLE": {
+    "prefix": "ctbl",
+    "body": [
+      "CREATE TABLE IF NOT EXISTS ${1:users} (",
+      "  ${2:id} BIGINT PRIMARY KEY,",
+      "  ${3:email} VARCHAR(255) NOT NULL UNIQUE,",
+      "  ${4:created_at} TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP",
+      ");"
+    ],
+    "description": "Create table DDL template"
+  },
+  "WITH CTE": {
+    "prefix": "cte",
+    "body": [
+      "WITH ${1:cte_name} AS (",
+      "  SELECT ${2:*}",
+      "  FROM ${3:source_table}",
+      "  WHERE ${4:1 = 1}",
+      ")",
+      "SELECT *",
+      "FROM ${1:cte_name};"
+    ],
+    "description": "Common Table Expression (WITH CTE)"
+  },
+  "INSERT INTO": {
+    "prefix": "ins",
+    "body": [
+      "INSERT INTO ${1:table_name} (${2:col1, col2})",
+      "VALUES (${3:'val1', 'val2'});"
+    ],
+    "description": "INSERT INTO statement"
+  },
+  "UPDATE Statement": {
+    "prefix": "upd",
+    "body": [
+      "UPDATE ${1:table_name}",
+      "SET ${2:column_name = value}",
+      "WHERE ${3:id = 1};"
+    ],
+    "description": "Safe UPDATE statement with WHERE guard"
+  }
+}
