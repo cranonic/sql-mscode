@@ -5,10 +5,11 @@
   "publisher": "Dev. Sourav Chand",
   "license": "MIT",
   "scripts": {
-    "build": "node .mscode/msce.js build",
-    "watch": "node .mscode/msce.js watch",
-    "package": "node .mscode/msce.js package",
-    "publish": "node .mscode/msce.js publish"
+    "build": "msce build",
+    "watch": "msce watch",
+    "package": "msce package",
+    "validate": "msce validate",
+    "publish": "msce publish"
   },
   "dependencies": {},
   "devDependencies": {
