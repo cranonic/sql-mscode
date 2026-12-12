@@ -24,20 +24,25 @@ export function buildServerConfig() {
     serverModeSetting: 'sql.server.mode',
     defaultMode: 'terminal',
     resolveOptions: (settings) => {
-      const s = settings || {};
+      const raw = settings || {};
+      const langOverrides = raw['[sql]'] && typeof raw['[sql]'] === 'object' ? raw['[sql]'] : null;
+      const s = langOverrides ? { ...raw, ...langOverrides } : raw;
+      const enabled = s['lsp.sql.enabled'] !== false;
+      const dialect = s['sql.dialect'] || 'postgresql';
+      const indentSize = Number(s['sql.format.indentSize'] ?? s['editor.tabSize'] ?? 2) || 2;
       const opts = {
-        hover: s['lsp.sql.enabled'] !== false,
-        completion: s['lsp.sql.enabled'] !== false,
-        linting: s['lsp.sql.enabled'] !== false,
-        inlayHints: s['sql.inlayHints.columnTypes'] !== false,
-        dialect: s['sql.dialect'] || 'postgresql',
-        tabSize: s['sql.format.indentSize'] ?? 2,
-        'sql.dialect': s['sql.dialect'] || 'postgresql',
+        hover: enabled && s['lsp.sql.hover'] !== false,
+        completion: enabled && s['lsp.sql.completion'] !== false,
+        linting: enabled && s['lsp.sql.linting'] !== false,
+        inlayHints: enabled && s['lsp.sql.inlayHints'] !== false && s['sql.inlayHints.columnTypes'] !== false,
+        dialect,
+        tabSize: indentSize,
+        'sql.dialect': dialect,
         'sql.lint.requireWhereOnWrite': s['sql.lint.requireWhereOnWrite'] !== false,
         'sql.lint.warnSelectStar': s['sql.lint.warnSelectStar'] !== false,
         'sql.lint.checkSchema': s['sql.lint.checkSchema'] !== false,
         'sql.format.keywordCase': s['sql.format.keywordCase'] || 'upper',
-        'sql.format.indentSize': s['sql.format.indentSize'] ?? 2,
+        'sql.format.indentSize': indentSize,
         'sql.inlayHints.columnTypes': s['sql.inlayHints.columnTypes'] !== false,
       };
       return {
@@ -49,12 +54,18 @@ export function buildServerConfig() {
 }
 
 export function activate(context) {
-  const reg = lsp.registerServer(SQL_LANGS, buildServerConfig());
-  if (reg && typeof reg.dispose === 'function') context.subscriptions.push(reg);
-  else context.subscriptions.push({ dispose: () => lsp.unregisterServer(SQL_LANGS) });
+  let serverReg = lsp.registerServer(SQL_LANGS, buildServerConfig());
+  context.subscriptions.push({
+    dispose: () => {
+      try {
+        if (serverReg && typeof serverReg.dispose === 'function') serverReg.dispose();
+        else lsp.unregisterServer(SQL_LANGS);
+      } catch (_) {}
+    },
+  });
 
   const getStatusCfg = () => {
-    const cfg = workspace.getConfiguration?.('sql');
+    const cfg = workspace.getConfiguration?.('sql', 'sql');
     return {
       enabled: cfg?.get?.('statusBar.enabled', true) !== false,
       dialect: cfg?.get?.('dialect', 'postgresql') || 'postgresql',
@@ -62,8 +73,35 @@ export function activate(context) {
     };
   };
 
+  const getSqlEngineSettingsSig = () => {
+    const lspCfg = workspace.getConfiguration?.('lsp', 'sql');
+    const sqlCfg = workspace.getConfiguration?.('sql', 'sql');
+    const edCfg = workspace.getConfiguration?.('editor', 'sql');
+    return JSON.stringify({
+      enabled: lspCfg?.get?.('sql.enabled', true) !== false,
+      linting: lspCfg?.get?.('sql.linting', true) !== false,
+      hover: lspCfg?.get?.('sql.hover', true) !== false,
+      completion: lspCfg?.get?.('sql.completion', true) !== false,
+      inlayHintsLsp: lspCfg?.get?.('sql.inlayHints', true) !== false,
+      mode: sqlCfg?.get?.('server.mode', 'terminal') || 'terminal',
+      dialect: sqlCfg?.get?.('dialect', 'postgresql') || 'postgresql',
+      requireWhereOnWrite: sqlCfg?.get?.('lint.requireWhereOnWrite', true) !== false,
+      warnSelectStar: sqlCfg?.get?.('lint.warnSelectStar', true) !== false,
+      checkSchema: sqlCfg?.get?.('lint.checkSchema', true) !== false,
+      keywordCase: sqlCfg?.get?.('format.keywordCase', 'upper') || 'upper',
+      indentSize: Number(sqlCfg?.get?.('format.indentSize', 2)) || 2,
+      inlayColumnTypes: sqlCfg?.get?.('inlayHints.columnTypes', true) !== false,
+      tabSize: Number(edCfg?.get?.('tabSize', 2)) || 2,
+    });
+  };
+
   let lastState = { languageId: 'sql', state: 'ready', detail: '' };
   let activeEventIsSql = false;
+  let manuallyStopped = false;
+  let pendingConfigRefresh = false;
+  let suppressConfigRestart = false;
+  let refreshTimer = null;
+  let lastEngineSig = getSqlEngineSettingsSig();
 
   const isSqlTabActive = (tabOverride, hasTabOverride = false) => {
     if (hasTabOverride && !tabOverride) return false;
@@ -78,6 +116,49 @@ export function activate(context) {
     if (SQL_FILE_RE.test(docPath) || SQL_FILE_RE.test(tabPath)) return true;
     return activeEventIsSql && !docLang && !tabLang && !docPath && !tabPath;
   };
+
+  const dispatchSqlRestart = (extraDetail = {}) => {
+    serverReg = lsp.registerServer(SQL_LANGS, buildServerConfig());
+    try {
+      globalThis.window?.dispatchEvent?.(
+        new CustomEvent('ms-lsp-restart', { detail: { langs: SQL_LANGS, ...extraDetail } }),
+      );
+    } catch (_) {}
+  };
+
+  const triggerSqlServerRefresh = (delayMs = 120) => {
+    if (refreshTimer) {
+      clearTimeout(refreshTimer);
+      refreshTimer = null;
+    }
+    refreshTimer = setTimeout(() => {
+      refreshTimer = null;
+      const lspEnabled = workspace.getConfiguration?.('lsp', 'sql')?.get?.('sql.enabled', true) !== false;
+      if (!lspEnabled || manuallyStopped) return;
+      serverReg = lsp.registerServer(SQL_LANGS, buildServerConfig());
+      const shouldRestartNow = isSqlTabActive() || lastState.languageId === 'sql';
+      if (shouldRestartNow) {
+        pendingConfigRefresh = true;
+        if (isSqlTabActive()) renderStatus({ languageId: 'sql', state: 'starting' });
+        try {
+          globalThis.window?.dispatchEvent?.(
+            new CustomEvent('ms-lsp-restart', { detail: { langs: SQL_LANGS } }),
+          );
+        } catch (_) {}
+      } else {
+        pendingConfigRefresh = true;
+      }
+    }, delayMs);
+  };
+
+  context.subscriptions.push({
+    dispose: () => {
+      if (refreshTimer) {
+        clearTimeout(refreshTimer);
+        refreshTimer = null;
+      }
+    },
+  });
 
   const openLspControls = async () => {
     const cfg = getStatusCfg();
@@ -105,15 +186,22 @@ export function activate(context) {
   };
 
   const startCmd = commands.registerCommand('sql.startServer', async () => {
+    manuallyStopped = false;
+    pendingConfigRefresh = false;
     renderStatus({ languageId: 'sql', state: 'starting' });
-    const r = lsp.registerServer(SQL_LANGS, buildServerConfig());
-    if (r?.dispose) context.subscriptions.push(r);
+    serverReg = lsp.registerServer(SQL_LANGS, buildServerConfig());
     try { await lsp.startServer?.('sql'); } catch (_) {}
     try { globalThis.window?.dispatchEvent?.(new CustomEvent('ms-lsp-start', { detail: { langs: SQL_LANGS } })); } catch (_) {}
     window.showInformationMessage('SQL language server starting…');
   });
 
   const stopCmd = commands.registerCommand('sql.stopServer', () => {
+    manuallyStopped = true;
+    pendingConfigRefresh = false;
+    if (refreshTimer) {
+      clearTimeout(refreshTimer);
+      refreshTimer = null;
+    }
     try {
       lsp.stopServer?.('sql');
       globalThis.window?.dispatchEvent?.(new CustomEvent('ms-lsp-stop', { detail: { langs: SQL_LANGS } }));
@@ -123,14 +211,18 @@ export function activate(context) {
   });
 
   const restartCmd = commands.registerCommand('sql.restartServer', () => {
+    manuallyStopped = false;
+    pendingConfigRefresh = false;
+    if (refreshTimer) {
+      clearTimeout(refreshTimer);
+      refreshTimer = null;
+    }
     renderStatus({ languageId: 'sql', state: 'starting' });
     try {
       lsp.stopServer?.('sql');
       lsp.unregisterServer?.(SQL_LANGS);
     } catch (_) {}
-    const r = lsp.registerServer(SQL_LANGS, buildServerConfig());
-    if (r?.dispose) context.subscriptions.push(r);
-    try { globalThis.window?.dispatchEvent?.(new CustomEvent('ms-lsp-restart', { detail: { langs: SQL_LANGS } })); } catch (_) {}
+    dispatchSqlRestart();
     window.showInformationMessage('SQL language server restarting…');
   });
 
@@ -138,8 +230,21 @@ export function activate(context) {
     const cfg = workspace.getConfiguration?.('sql');
     const cur = cfg?.get?.('server.mode', 'terminal') || 'terminal';
     const next = cur === 'terminal' ? 'web-worker' : 'terminal';
-    cfg?.update?.('server.mode', next);
-    try { globalThis.window?.dispatchEvent?.(new CustomEvent('ms-lsp-restart', { detail: { langs: SQL_LANGS, mode: next } })); } catch (_) {}
+    suppressConfigRestart = true;
+    try {
+      cfg?.update?.('server.mode', next);
+    } finally {
+      suppressConfigRestart = false;
+    }
+    lastEngineSig = getSqlEngineSettingsSig();
+    manuallyStopped = false;
+    pendingConfigRefresh = false;
+    if (refreshTimer) {
+      clearTimeout(refreshTimer);
+      refreshTimer = null;
+    }
+    renderStatus({ languageId: 'sql', state: 'starting' });
+    dispatchSqlRestart({ mode: next });
     window.showInformationMessage(`SQL LSP mode switched to ${next}.`);
   });
 
@@ -154,8 +259,25 @@ export function activate(context) {
       { placeHolder: 'Select Active SQL Dialect' },
     );
     if (!picked) return;
-    workspace.getConfiguration?.('sql')?.update?.('dialect', picked.id);
+    const prevDialect = getStatusCfg().dialect;
+    suppressConfigRestart = true;
+    try {
+      workspace.getConfiguration?.('sql')?.update?.('dialect', picked.id);
+    } finally {
+      suppressConfigRestart = false;
+    }
+    lastEngineSig = getSqlEngineSettingsSig();
     renderStatus(lastState);
+    if (picked.id !== prevDialect && !manuallyStopped) {
+      manuallyStopped = false;
+      pendingConfigRefresh = false;
+      if (refreshTimer) {
+        clearTimeout(refreshTimer);
+        refreshTimer = null;
+      }
+      if (isSqlTabActive()) renderStatus({ languageId: 'sql', state: 'starting' });
+      dispatchSqlRestart();
+    }
     window.showInformationMessage(`SQL dialect set to ${picked.label}.`);
   });
 
@@ -164,7 +286,7 @@ export function activate(context) {
     if (!editor?.document) return window.showErrorMessage('No active SQL file.');
     const text = editor.document.getText();
     const lines = text.split('\n');
-    const cfg = workspace.getConfiguration?.('sql');
+    const cfg = workspace.getConfiguration?.('sql', editor.document);
     const keywordCase = cfg?.get?.('format.keywordCase', 'upper') || 'upper';
     const indentSize = cfg?.get?.('format.indentSize', 2) || 2;
     const formatted = formatSqlDocument(text, keywordCase, indentSize);
@@ -236,7 +358,7 @@ export function activate(context) {
         icon: 'database',
         spin: false,
         color: undefined,
-        tooltip: detail?.detail || `SQL Language Server (${cfg.dialect}, ${cfg.mode}) — Click for controls`,
+        tooltip: `SQL Language Server (${cfg.dialect}, ${cfg.mode}) — Click for controls`,
       });
     }
   }
@@ -251,6 +373,25 @@ export function activate(context) {
     }
     activeEventIsSql = true;
     lastState = detail;
+
+    if (detail.state === 'starting') {
+      manuallyStopped = false;
+      pendingConfigRefresh = false;
+    } else if (detail.state === 'stopped') {
+      const lspEnabled = workspace.getConfiguration?.('lsp', 'sql')?.get?.('sql.enabled', true) !== false;
+      if (lspEnabled) manuallyStopped = true;
+    } else if (detail.state === 'ready') {
+      manuallyStopped = false;
+      if (pendingConfigRefresh && detail.mode !== 'web-worker') {
+        pendingConfigRefresh = false;
+        setTimeout(() => {
+          dispatchSqlRestart();
+        }, 20);
+      } else {
+        pendingConfigRefresh = false;
+      }
+    }
+
     renderStatus(detail);
   };
 
@@ -272,7 +413,28 @@ export function activate(context) {
   });
   if (editorSub?.dispose) context.subscriptions.push(editorSub);
 
-  const cfgSub = workspace.onDidChangeConfiguration?.(() => renderStatus(lastState));
+  const cfgSub = workspace.onDidChangeConfiguration?.(() => {
+    renderStatus(lastState);
+    const nextSig = getSqlEngineSettingsSig();
+    if (nextSig === lastEngineSig) return;
+    lastEngineSig = nextSig;
+    if (suppressConfigRestart) return;
+
+    const lspEnabled = workspace.getConfiguration?.('lsp', 'sql')?.get?.('sql.enabled', true) !== false;
+    if (!lspEnabled) {
+      pendingConfigRefresh = false;
+      if (refreshTimer) {
+        clearTimeout(refreshTimer);
+        refreshTimer = null;
+      }
+      serverReg = lsp.registerServer(SQL_LANGS, buildServerConfig());
+      return;
+    }
+
+    if (!manuallyStopped) {
+      triggerSqlServerRefresh();
+    }
+  });
   if (cfgSub?.dispose) context.subscriptions.push(cfgSub);
 
   context.subscriptions.push(startCmd, stopCmd, restartCmd, modeCmd, dialectCmd, formatCmd, actionsCmd);

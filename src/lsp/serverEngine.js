@@ -35,6 +35,7 @@ export function sqlServerBootstrap(hostBridge, modules) {
 
   let settings = {
     dialect: 'postgresql',
+    linting: true,
     requireWhereOnWrite: true,
     warnSelectStar: true,
     checkSchema: true,
@@ -79,20 +80,23 @@ export function sqlServerBootstrap(hostBridge, modules) {
     });
     sendNotification('textDocument/publishDiagnostics', {
       uri,
-      diagnostics: doc.analysis.diagnostics,
+      diagnostics: settings.linting ? doc.analysis.diagnostics : [],
     });
   }
 
   function applyConfig(cfg) {
     if (!cfg || typeof cfg !== 'object') return;
+    const initOpts = cfg.initializationOptions && typeof cfg.initializationOptions === 'object' ? cfg.initializationOptions : {};
     const nestedSql = cfg.sql && typeof cfg.sql === 'object' ? cfg.sql : {};
     const flat = (k, nestedVal, fb) => {
       if (cfg[k] !== undefined) return cfg[k];
+      if (initOpts[k] !== undefined) return initOpts[k];
       if (nestedVal !== undefined) return nestedVal;
       return fb;
     };
     settings = {
-      dialect: flat('sql.dialect', nestedSql.dialect ?? cfg.dialect, settings.dialect),
+      dialect: flat('sql.dialect', nestedSql.dialect ?? cfg.dialect ?? initOpts.dialect, settings.dialect),
+      linting: flat('lsp.sql.linting', cfg.linting ?? initOpts.linting, settings.linting) !== false,
       requireWhereOnWrite: flat('sql.lint.requireWhereOnWrite', nestedSql.lint?.requireWhereOnWrite, settings.requireWhereOnWrite) !== false,
       warnSelectStar: flat('sql.lint.warnSelectStar', nestedSql.lint?.warnSelectStar, settings.warnSelectStar) !== false,
       checkSchema: flat('sql.lint.checkSchema', nestedSql.lint?.checkSchema, settings.checkSchema) !== false,
@@ -182,7 +186,10 @@ export function sqlServerBootstrap(hostBridge, modules) {
       }
       if (method === 'workspace/didChangeConfiguration') {
         applyConfig(params?.settings);
-        for (const u of docs.keys()) analyzeAndPublish(u);
+        for (const [u, d] of docs.entries()) {
+          if (d) d.analysis = null;
+          analyzeAndPublish(u);
+        }
         return;
       }
       if (method === 'textDocument/didOpen') {

@@ -2,7 +2,7 @@
   "id": "language-support.sql",
   "name": "SQL",
   "publisher": "Dev. Sourav Chand",
-  "description": "Full-featured SQL Language Server (PostgreSQL, MySQL, SQLite, ANSI) — schema-aware table & column completions, safety & syntax diagnostics, hover docs, signature help, CTE/table definition navigation, quick fixes, formatting, inlay hints, and status bar controls.",
+  "description": "SQL Language Server (PostgreSQL, MySQL, SQLite, ANSI) — schema-aware table & column completions, safety & syntax diagnostics, hover docs, signature help, CTE/table definition navigation, quick fixes, formatting, inlay hints, and status bar controls.",
   "version": "1.0.0",
   "category": "Language Support",
   "tags": ["sql", "postgresql", "mysql", "sqlite", "database", "lsp", "formatting", "diagnostics"],

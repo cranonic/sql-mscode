@@ -1,8 +1,8 @@
-# SQL Language Server for MS Code
+# SQL Language Server for Mono Studio
 
 Dialect-aware SQL language server (PostgreSQL, MySQL, SQLite, ANSI) with multi-file DDL schema indexing.
 
-## Features
+## Features  
 
 - Multi-file `CREATE TABLE`, `ALTER TABLE`, `CREATE VIEW`, and `WITH` CTE schema inference
 - Schema-aware qualified (`alias.column`) and unqualified column completions
